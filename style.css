@@ -35,7 +35,7 @@ body { font-family: "DejaVu Sans Mono", ui-monospace, monospace; }
   transform: translate(-50%, -50%);
   width: 46%; min-width: 150px;
   padding: .7em .4em;
-  background: rgba(5, 2, 3, .55);
+  background: rgba(5, 2, 3, .88);
   border: 1px solid rgba(255, 120, 160, .45);
   border-radius: 999px;
   color: #ffd7e4;
