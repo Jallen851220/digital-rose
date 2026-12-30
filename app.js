@@ -3,7 +3,7 @@
 // Heart built from code characters, lit like the original project:
 // the character is picked by the light, from "." in the shade to "@".
 (function buildHeart() {
-  const rows = 30, cols = 68;
+  const rows = 30, cols = 76;
   const ramp = ".:;i1|!t*+#@";
   const pre = document.getElementById("heartText");
   window.__heartRows = [];
@@ -12,43 +12,47 @@
     h = (h ^ (h >> 13)) * 1274126177;
     return ((h ^ (h >> 16)) >>> 0) / 4294967295;
   };
-  // Classic heart curve, plotted densely then filled per row-cluster,
-  // so the top dip between the lobes stays open.
-  const boundary = new Set();
+  // Heart silhouette: two round lobes over a tapered lower triangle.
+  // Round lobes keep the top domed instead of sliced flat.
   const key = (r, c) => r * 1000 + c;
-  for (let i = 0; i < 4000; i++) {
-    const t = (i / 4000) * Math.PI * 2;
-    const x = 16 * Math.pow(Math.sin(t), 3);
-    const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
-    const c = Math.round(((x + 17) / 34) * (cols - 1));
-    const r = Math.round(((12 - y) / 29) * (rows - 1));
-    for (let dr = -1; dr <= 0; dr++)
-      for (let dc = -1; dc <= 0; dc++)
-        if (r + dr >= 0 && r + dr < rows && c + dc >= 0 && c + dc < cols)
-          boundary.add(key(r + dr, c + dc));
-  }
-  const filled = new Set(boundary);
-  for (let r = 0; r < rows; r++) {
-    const cs = [...boundary].filter((k) => Math.floor(k / 1000) === r).map((k) => k % 1000).sort((a, b) => a - b);
-    // compress boundary columns into runs, then fill between run pairs
-    const runs = [];
-    for (const c of cs) {
-      const last = runs[runs.length - 1];
-      if (last && c - last[1] <= 1) last[1] = c;
-      else runs.push([c, c]);
+  const inTri = (x, y) => {
+    const s = (x1, y1, x2, y2, x3, y3) => (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3);
+    const a = s(x, y, -1.35, 0.15, 0, -1.6);
+    const b = s(x, y, 0, -1.6, 1.35, 0.15);
+    const c = s(x, y, 1.35, 0.15, -1.35, 0.15);
+    return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+  };
+  const inside = (x, y) =>
+    Math.pow(x - 0.72, 2) + Math.pow(y - 0.55, 2) <= 0.72 * 0.72 ||
+    Math.pow(x + 0.72, 2) + Math.pow(y - 0.55, 2) <= 0.72 * 0.72 ||
+    inTri(x, y);
+  const filled = new Set();
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      const x = (c / (cols - 1)) * 3.6 - 1.8;
+      const y = 1.35 - (r / (rows - 1)) * 2.95;
+      if (inside(x, y)) filled.add(key(r, c));
     }
-    for (let i = 0; i + 1 < runs.length; i += 2)
-      for (let c = runs[i][0]; c <= runs[i + 1][1]; c++) filled.add(key(r, c));
-    if (runs.length % 2 === 1 && runs.length > 2)
-      for (let c = runs[runs.length - 2][0]; c <= runs[runs.length - 1][1]; c++) filled.add(key(r, c));
+  // trim sparse rows at the very top so the lobes don't end in stray dots
+  for (let r = 0; r < rows; r++) {
+    const rowKeys = [...filled].filter((k) => Math.floor(k / 1000) === r);
+    if (rowKeys.length >= 8) break;
+    rowKeys.forEach((k) => filled.delete(k));
   }
+  const boundary = new Set(
+    [...filled].filter((k) => {
+      const r = Math.floor(k / 1000), c = k % 1000;
+      return !filled.has(key(r - 1, c)) || !filled.has(key(r + 1, c)) ||
+             !filled.has(key(r, c - 1)) || !filled.has(key(r, c + 1));
+    })
+  );
   for (let r = 0; r < rows; r++) {
     const rowSpans = [];
     for (let c = 0; c < cols; c++) {
       if (!filled.has(key(r, c))) { pre.appendChild(document.createTextNode(" ")); continue; }
-      const x = (c / (cols - 1)) * 34 - 17;
-      const y = 12 - (r / (rows - 1)) * 29;
-      const d = Math.sqrt(Math.pow(x / 16, 2) + Math.pow((y + 2) / 15, 2));
+      const x = (c / (cols - 1)) * 3.6 - 1.8;
+      const y = 1.35 - (r / (rows - 1)) * 2.95;
+      const d = Math.sqrt(Math.pow(x / 1.35, 2) + Math.pow((y - 0.1) / 1.45, 2));
       let b = Math.max(0, Math.min(1, 1.15 - d));
       if (boundary.has(key(r, c))) b = Math.max(b, 0.78); // bright rim
       b += (hash(r, c) - 0.5) * 0.18;

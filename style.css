@@ -18,8 +18,8 @@ body { font-family: "DejaVu Sans Mono", "SF Mono", ui-monospace, Menlo, Consolas
 .heart-wrap { position: relative; width: fit-content; max-width: 96vw; }
 
 #heartText {
-  /* 68 monospace code characters per row, lit from "." to "@" (see app.js) */
-  font-size: calc(min(96vw, 600px, 80dvh) / 42);
+  /* 76 monospace code characters per row, lit from "." to "@" (see app.js) */
+  font-size: calc(min(96vw, 600px, 80dvh) / 40);
   line-height: 1.08;
   white-space: pre;
   text-align: left;
