@@ -126,7 +126,7 @@ const PTS = [];
       seed: s,
       edge,
       drawSeed: hash2(seed + 999, Math.round(x * 57) * 3 + Math.round(y * 131)),
-      ignite: Math.min(1, Math.max(0, (y + 1.6) / 2.9)) * 2.4 + s * 0.45, // bottom first, up to the top
+      ignite: Math.min(1, Math.max(0, (y + 1.6) / 2.9)) * 2.8 + s * 0.35, // bottom first, up to the top
     });
   }
 }
@@ -155,34 +155,9 @@ function resize() {
   fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
-// Flame sprite: one soft teardrop, drawn hundreds of times with 'lighter'
-const flameSprite = (() => {
-  const c = document.createElement("canvas");
-  c.width = 128; c.height = 192;
-  const g = c.getContext("2d");
-  const grad = g.createLinearGradient(0, 192, 0, 0);
-  grad.addColorStop(0, "rgba(255,190,70,0.95)");
-  grad.addColorStop(0.35, "rgba(255,110,10,0.75)");
-  grad.addColorStop(0.75, "rgba(220,40,0,0.35)");
-  grad.addColorStop(1, "rgba(160,10,0,0)");
-  g.fillStyle = grad;
-  g.beginPath();
-  g.moveTo(64, 2);
-  g.bezierCurveTo(84, 60, 112, 104, 104, 150);
-  g.bezierCurveTo(98, 182, 78, 190, 64, 190);
-  g.bezierCurveTo(50, 190, 30, 182, 24, 150);
-  g.bezierCurveTo(16, 104, 44, 60, 64, 2);
-  g.fill();
-  // bright core near the base
-  const core = g.createRadialGradient(64, 168, 2, 64, 168, 34);
-  core.addColorStop(0, "rgba(255,250,220,0.95)");
-  core.addColorStop(1, "rgba(255,180,60,0)");
-  g.fillStyle = core;
-  g.beginPath();
-  g.ellipse(64, 168, 30, 22, 0, 0, Math.PI * 2);
-  g.fill();
-  return c;
-})();
+// Loose flame glyphs ride the burn front: the fire spreads upward through
+// the heart like a line of fire through paper, glyphs peeling off the
+// front, rising, flickering and dissolving (particles.drift, in glyphs).
 const SPARKS = [];
 let sparkAcc = 0, lastFireT = -1;
 function drawFire(fireT) {
@@ -190,69 +165,83 @@ function drawFire(fireT) {
   if (fireT < 0) { SPARKS.length = 0; lastFireT = -1; return; }
   const dt = lastFireT >= 0 ? Math.min(0.05, fireT - lastFireT) : 0.016;
   lastFireT = fireT;
-  const intensity = smooth(0, 0.7, fireT) * (1 - smooth(4.0, 5.4, fireT));
+  const intensity = smooth(0, 0.5, fireT) * (1 - smooth(3.4, 4.8, fireT));
   if (intensity <= 0.01) return;
-  const grow = 0.4 + 0.6 * smooth(0, 2.8, fireT); // flames climb higher as the burn spreads
+  // where the burn front currently is, in screen space (heart data y -> px)
+  const unit = Math.min(W, H) * 0.225;
+  const frontFrac = Math.min(1, fireT / 2.8);
+  const frontYData = -1.6 + frontFrac * 2.9;
+  const frontSY = H / 2 - frontYData * unit;
+  // soft elliptical glow hugging the front line, behind the heart glyphs
   fctx.globalCompositeOperation = "lighter";
-  // continuous flame wall: layered sine tongues rising from the bottom of the screen
-  const layers = [
-    { h: 0.66, top: [150, 15, 0, 0], mid: [190, 35, 0, 0.5], sp: 5.2, ph: 0 },
-    { h: 0.52, top: [220, 40, 0, 0], mid: [240, 80, 0, 0.55], sp: 7.1, ph: 2.1 },
-    { h: 0.38, top: [255, 110, 10, 0], mid: [255, 140, 20, 0.6], sp: 9.3, ph: 4.2 },
-    { h: 0.19, top: [255, 190, 80, 0], mid: [255, 220, 140, 0.38], sp: 12.0, ph: 1.0 },
-  ];
-  for (const L of layers) {
-    const maxH = H * L.h * grow * intensity;
-    if (maxH < 4) continue;
-    const grad = fctx.createLinearGradient(0, H - maxH, 0, H);
-    grad.addColorStop(0, `rgba(${L.top[0]},${L.top[1]},${L.top[2]},0)`);
-    grad.addColorStop(0.55, `rgba(${L.mid[0]},${L.mid[1]},${L.mid[2]},${L.mid[3] * intensity})`);
-    grad.addColorStop(1, `rgba(${L.mid[0]},${L.mid[1]},${L.mid[2]},${Math.min(1, L.mid[3] * 1.5) * intensity})`);
-    fctx.fillStyle = grad;
-    fctx.beginPath();
-    fctx.moveTo(0, H);
-    for (let x = 0; x <= W; x += 7) {
-      const n =
-        0.52 +
-        0.26 * Math.sin(x * 0.034 + fireT * L.sp + L.ph) +
-        0.20 * Math.sin(x * 0.011 - fireT * L.sp * 0.43 + L.ph * 2.0) +
-        0.16 * Math.sin(x * 0.085 + fireT * L.sp * 1.7 + L.ph);
-      const tongue = Math.pow(Math.min(1.15, Math.max(0.05, n)), 1.35);
-      fctx.lineTo(x, H - maxH * tongue);
-    }
-    fctx.lineTo(W, H);
-    fctx.closePath();
-    fctx.fill();
-  }
-  // sparks flung upward off the flame front
-  sparkAcc += dt * 160 * intensity;
+  fctx.save();
+  fctx.translate(W / 2, frontSY);
+  fctx.scale(1, 0.3);
+  const glow = fctx.createRadialGradient(0, 0, 0, 0, 0, unit * 1.9);
+  glow.addColorStop(0, `rgba(255,120,15,${0.34 * intensity})`);
+  glow.addColorStop(0.6, `rgba(220,50,0,${0.16 * intensity})`);
+  glow.addColorStop(1, "rgba(160,20,0,0)");
+  fctx.fillStyle = glow;
+  fctx.fillRect(-unit * 1.9, -unit * 1.9, unit * 3.8, unit * 3.8);
+  fctx.restore();
+  // loose flame glyphs born at the front, rising a short way and dissolving:
+  // bright dense glyphs at birth (the original DENSE set), thinning to
+  // sparse dark ones as they climb — depth from two streams, back and front
+  sparkAcc += dt * 280 * intensity;
   while (sparkAcc >= 1) {
     sparkAcc -= 1;
+    const back = Math.random() < 0.45;
+    const maxLife = back ? 1.3 + Math.random() * 1.1 : 0.85 + Math.random() * 0.9;
+    const travel = H * (0.12 + Math.random() * 0.2) * (back ? 1.35 : 1);
+    // spawn only within the heart's actual width at the front's height
+    let halfW = 0.2;
+    for (let hx = 0.1; hx <= 1.5; hx += 0.05) if (insideHeart(hx, frontYData)) halfW = hx;
     SPARKS.push({
-      x: Math.random() * W,
-      y: H - Math.random() * H * 0.25,
-      vy: -(H * (0.25 + Math.random() * 0.4)),
-      vx: (Math.random() - 0.5) * 60,
+      x: W / 2 + (Math.random() * 2 - 1) * unit * halfW * 1.05,
+      y: frontSY + (Math.random() - 0.5) * 14,
+      vy: -travel / maxLife,
       life: 0,
-      maxLife: 0.7 + Math.random() * 1.1,
-      size: 1 + Math.random() * 2.4,
+      maxLife,
+      back,
+      size: ((back ? 19 : 12) + Math.random() * 7) * (H / 850),
+      seed: Math.random(),
       phase: Math.random() * 10,
     });
   }
+  const DENSE = "@#%&$8WM";
+  const drawPass = (back) => {
+    for (const s of SPARKS) {
+      if (s.back !== back) continue;
+      const k = s.life / s.maxLife;
+      const beat = Math.pow(Math.max(0, Math.sin(fireT * (1.5 + 3 * s.seed) + s.seed * 80)), 24);
+      let ch;
+      if (k < 0.3) ch = DENSE[Math.floor(hash2(s.seed * 91, Math.floor(fireT * 9 + s.seed * 9)) * DENSE.length)];
+      else ch = RAMP[Math.min(RAMP.length - 1, Math.max(0, Math.floor((1 - k) * 7.4 + (s.seed - 0.5))))];
+      if (beat > 0.55) ch = DENSE[Math.floor(s.seed * DENSE.length) % DENSE.length];
+      // colour by age: near-white core -> amber -> deep red -> ash
+      let r, g, b;
+      if (k < 0.35) { const m = k / 0.35; r = 255; g = Math.round(226 - 90 * m); b = Math.round(150 - 120 * m); }
+      else if (k < 0.75) { const m = (k - 0.35) / 0.4; r = 255; g = Math.round(136 - 85 * m); b = Math.round(30 - 22 * m); }
+      else { const m = (k - 0.75) / 0.25; r = Math.round(255 - 165 * m); g = Math.round(51 - 39 * m); b = Math.round(8 - 4 * m); }
+      if (back) { r = Math.round(r * 0.55); g = Math.round(g * 0.5); b = Math.round(b * 0.55); }
+      const fl = 0.85 + 0.3 * Math.sin(fireT * 27 + s.phase * 8);
+      fctx.globalAlpha = Math.pow(Math.sin(Math.PI * Math.min(1, k * 1.12)), 0.8) * intensity * (back ? 0.5 : 0.9) * fl;
+      fctx.fillStyle = `rgb(${r},${g},${b})`;
+      fctx.font = `700 ${(s.size * (1 - k * 0.3) * fl).toFixed(1)}px "DejaVu Sans Mono", ui-monospace, Menlo, monospace`;
+      fctx.fillText(ch, s.x, s.y);
+    }
+  };
   for (let i = SPARKS.length - 1; i >= 0; i--) {
     const s = SPARKS[i];
     s.life += dt;
     if (s.life >= s.maxLife) { SPARKS.splice(i, 1); continue; }
-    const k = s.life / s.maxLife;
     s.y += s.vy * dt;
-    s.x += (s.vx + Math.sin(fireT * 9 + s.phase) * 26) * dt;
-    const tw = 0.6 + 0.4 * Math.sin(fireT * 31 + s.phase * 9);
-    fctx.globalAlpha = (1 - k) * tw * intensity;
-    fctx.fillStyle = k < 0.35 ? "#ffd98a" : "#ff7b1e";
-    fctx.beginPath();
-    fctx.arc(s.x, s.y, s.size * (1 - k * 0.5), 0, Math.PI * 2);
-    fctx.fill();
+    s.x += (Math.sin(s.y * 0.014 + s.phase + fireT * 3) * 30 + Math.sin(fireT * 7 + s.phase) * 12) * dt;
   }
+  fctx.textAlign = "center";
+  fctx.textBaseline = "middle";
+  drawPass(true);
+  drawPass(false);
   fctx.globalCompositeOperation = "source-over";
   fctx.globalAlpha = 1;
 }
@@ -276,9 +265,10 @@ function draw(t) {
   const drawList = [];
   for (const p of PTS) {
     let { x, y, z } = p;
-    let alpha = 1, burning = 0;
+    let alpha = 1, burning = 0, preheat = 0;
     if (fireT >= 0) {
       const age = fireT - p.ignite;
+      if (age > -0.4 && age <= 0) preheat = 1 + age / 0.4; // paper starts to glow just ahead of the front
       if (age > 0) {
         burning = Math.min(1, age * 3);
         const a = age * 1.35; // time-lapse of particles.drift
@@ -337,6 +327,13 @@ function draw(t) {
       r = Math.round(r + (1.0 * 242 - r) * hi * 0.35);
       g = Math.round(g + (0.47 * 242 - g) * hi * 0.35);
       b = Math.round(b + (0.75 * 242 - b) * hi * 0.35);
+      if (preheat > 0) {
+        const fl = 0.7 + 0.5 * Math.sin(time * 36 + p.seed * 110);
+        const m = Math.min(1, preheat * fl) * 0.8;
+        r = Math.round(r + (255 - r) * m);
+        g = Math.round(g + (140 - g) * m);
+        b = Math.round(b + (20 - b) * m);
+      }
     }
     drawList.push({
       sx: W / 2 + xr * unit * persp * breath + shakeX,
@@ -369,8 +366,8 @@ function burn() {
   setTimeout(() => {
     gate.classList.add("blackout");
     input.disabled = true;
-  }, 4600);
-  setTimeout(() => cancelAnimationFrame(raf), 7600);
+  }, 5200);
+  setTimeout(() => cancelAnimationFrame(raf), 8200);
 }
 
 // ---------- bottom editor: real rose.py lines typed live ----------
