@@ -363,6 +363,7 @@ function burn() {
   // One attempt only: the heart burns bottom-up, embers detach and
   // dissolve, then the whole screen fades to black. No retry.
   startHeartFire();
+  setTimeout(() => input.classList.add("burning"), 1300); // front reaches the box at centre height
   setTimeout(() => {
     gate.classList.add("blackout");
     input.disabled = true;
