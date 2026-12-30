@@ -2,7 +2,7 @@
 
 // Heart built out of characters.
 (function buildHeart() {
-  const rows = 26, cols = 46, chars = ["♥", "♥", "♥", "✿", "❤"];
+  const rows = 26, cols = 46, chars = ["♥"];
   let out = "";
   for (let r = 0; r < rows; r++) {
     const y = 1.55 - (r / rows) * 3.1;
