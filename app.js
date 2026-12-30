@@ -13,6 +13,8 @@ const section = document.getElementById("roseSection");
 const video = document.getElementById("roseVideo");
 const canvas = document.getElementById("heartCanvas");
 const ctx = canvas.getContext("2d");
+const fireCanvas = document.getElementById("fireCanvas");
+const fctx = fireCanvas.getContext("2d");
 let busy = false;
 
 // Static-host fallback: only the salted SHA-256 of the code is shipped,
@@ -68,32 +70,67 @@ const insideHeart = (x, y) =>
 // puffy front surface: height falls off toward the silhouette edge
 const domeZ = (x, y) => {
   const r2 = Math.pow(x / 1.38, 2) + Math.pow((y - 0.05) / 1.5, 2);
-  return 0.62 * Math.sqrt(Math.max(0, 1 - r2));
+  return 0.38 * Math.sqrt(Math.max(0, 1 - r2)); // shallow dome: centre stays a thin layer
 };
 
 const PTS = [];
 {
   const dx = 0.07, dy = dx * (0.86 / 0.66); // sampling.py ADVANCE/LEADING
-  let seed = 0;
-  for (let y = 1.3; y >= -1.62; y -= dy)
-    for (let x = -1.45; x <= 1.45; x += dx) {
+  const cells = [];
+  const filledSet = new Set();
+  const ckey = (r, c) => r * 1000 + c;
+  let r = 0;
+  for (let y = 1.3; y >= -1.62; y -= dy, r++) {
+    let c = 0;
+    for (let x = -1.45; x <= 1.45; x += dx, c++) {
       if (!insideHeart(x, y)) continue;
-      const e = 0.04;
-      const dzx = (domeZ(x + e, y) - domeZ(x - e, y)) / (2 * e);
-      const dzy = (domeZ(x, y + e) - domeZ(x, y - e)) / (2 * e);
-      let nx = -dzx, ny = -dzy, nz = 1;
-      const nl = Math.hypot(nx, ny, nz);
-      PTS.push({
-        x, y, z: domeZ(x, y),
-        n: [nx / nl, ny / nl, nz / nl],
-        seed: hash2(seed++, Math.round(x * 100) * 7 + Math.round(y * 100)),
-        ignite: 0,
-      });
+      cells.push({ x, y, r, c });
+      filledSet.add(ckey(r, c));
     }
+  }
+  // edge distance (in cells) from the silhouette, filled layer by layer:
+  // the rim is drawn dense like an outline, the centre stays a thin layer
+  const edgeDist = new Map();
+  let frontier = [];
+  for (const cell of cells)
+    if (!filledSet.has(ckey(cell.r - 1, cell.c)) || !filledSet.has(ckey(cell.r + 1, cell.c)) ||
+        !filledSet.has(ckey(cell.r, cell.c - 1)) || !filledSet.has(ckey(cell.r, cell.c + 1))) {
+      edgeDist.set(ckey(cell.r, cell.c), 0);
+      frontier.push(cell);
+    }
+  for (let d = 1; frontier.length && d <= 6; d++) {
+    const next = [];
+    for (const cell of frontier)
+      for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const k = ckey(cell.r + dr, cell.c + dc);
+        if (filledSet.has(k) && !edgeDist.has(k)) {
+          edgeDist.set(k, d);
+          next.push({ r: cell.r + dr, c: cell.c + dc });
+        }
+      }
+    frontier = next;
+  }
+  let seed = 0;
+  for (const cell of cells) {
+    const { x, y } = cell;
+    const e = 0.04;
+    const dzx = (domeZ(x + e, y) - domeZ(x - e, y)) / (2 * e);
+    const dzy = (domeZ(x, y + e) - domeZ(x, y - e)) / (2 * e);
+    let nx = -dzx, ny = -dzy, nz = 1;
+    const nl = Math.hypot(nx, ny, nz);
+    const s = hash2(seed++, Math.round(x * 100) * 7 + Math.round(y * 100));
+    const edge = edgeDist.get(ckey(cell.r, cell.c)) ?? 6;
+    PTS.push({
+      x, y, z: domeZ(x, y),
+      n: [nx / nl, ny / nl, nz / nl],
+      seed: s,
+      edge,
+      drawSeed: hash2(seed + 999, Math.round(x * 57) * 3 + Math.round(y * 131)),
+      ignite: Math.min(1, Math.max(0, (y + 1.6) / 2.9)) * 2.4 + s * 0.45, // bottom first, up to the top
+    });
+  }
 }
-// fire schedule: bottom row first, then up, with a little jitter
-for (const p of PTS)
-  p.ignite = Math.min(1, Math.max(0, (p.y + 1.6) / 2.9)) * 2.1 + p.seed * 0.3; // bottom first, up to the top
+const EDGE_DENSITY = [1, 0.92, 0.78, 0.6, 0.45, 0.35];
 
 let fireStart = -1;
 function startHeartFire() { fireStart = performance.now() / 1000; }
@@ -110,9 +147,114 @@ let W = 0, H = 0, raf = 0, t0 = performance.now() / 1000;
 function resize() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   W = gate.clientWidth; H = gate.clientHeight;
-  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-  canvas.style.width = W + "px"; canvas.style.height = H + "px";
+  for (const cv of [canvas, fireCanvas]) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    cv.style.width = W + "px"; cv.style.height = H + "px";
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+// Flame sprite: one soft teardrop, drawn hundreds of times with 'lighter'
+const flameSprite = (() => {
+  const c = document.createElement("canvas");
+  c.width = 128; c.height = 192;
+  const g = c.getContext("2d");
+  const grad = g.createLinearGradient(0, 192, 0, 0);
+  grad.addColorStop(0, "rgba(255,190,70,0.95)");
+  grad.addColorStop(0.35, "rgba(255,110,10,0.75)");
+  grad.addColorStop(0.75, "rgba(220,40,0,0.35)");
+  grad.addColorStop(1, "rgba(160,10,0,0)");
+  g.fillStyle = grad;
+  g.beginPath();
+  g.moveTo(64, 2);
+  g.bezierCurveTo(84, 60, 112, 104, 104, 150);
+  g.bezierCurveTo(98, 182, 78, 190, 64, 190);
+  g.bezierCurveTo(50, 190, 30, 182, 24, 150);
+  g.bezierCurveTo(16, 104, 44, 60, 64, 2);
+  g.fill();
+  // bright core near the base
+  const core = g.createRadialGradient(64, 168, 2, 64, 168, 34);
+  core.addColorStop(0, "rgba(255,250,220,0.95)");
+  core.addColorStop(1, "rgba(255,180,60,0)");
+  g.fillStyle = core;
+  g.beginPath();
+  g.ellipse(64, 168, 30, 22, 0, 0, Math.PI * 2);
+  g.fill();
+  return c;
+})();
+const SPARKS = [];
+let sparkAcc = 0, lastFireT = -1;
+function drawFire(fireT) {
+  fctx.clearRect(0, 0, W, H);
+  if (fireT < 0) { SPARKS.length = 0; lastFireT = -1; return; }
+  const dt = lastFireT >= 0 ? Math.min(0.05, fireT - lastFireT) : 0.016;
+  lastFireT = fireT;
+  const intensity = smooth(0, 0.7, fireT) * (1 - smooth(4.0, 5.4, fireT));
+  if (intensity <= 0.01) return;
+  const grow = 0.4 + 0.6 * smooth(0, 2.8, fireT); // flames climb higher as the burn spreads
+  fctx.globalCompositeOperation = "lighter";
+  // continuous flame wall: layered sine tongues rising from the bottom of the screen
+  const layers = [
+    { h: 0.66, top: [150, 15, 0, 0], mid: [190, 35, 0, 0.5], sp: 5.2, ph: 0 },
+    { h: 0.52, top: [220, 40, 0, 0], mid: [240, 80, 0, 0.55], sp: 7.1, ph: 2.1 },
+    { h: 0.38, top: [255, 110, 10, 0], mid: [255, 140, 20, 0.6], sp: 9.3, ph: 4.2 },
+    { h: 0.19, top: [255, 190, 80, 0], mid: [255, 220, 140, 0.38], sp: 12.0, ph: 1.0 },
+  ];
+  for (const L of layers) {
+    const maxH = H * L.h * grow * intensity;
+    if (maxH < 4) continue;
+    const grad = fctx.createLinearGradient(0, H - maxH, 0, H);
+    grad.addColorStop(0, `rgba(${L.top[0]},${L.top[1]},${L.top[2]},0)`);
+    grad.addColorStop(0.55, `rgba(${L.mid[0]},${L.mid[1]},${L.mid[2]},${L.mid[3] * intensity})`);
+    grad.addColorStop(1, `rgba(${L.mid[0]},${L.mid[1]},${L.mid[2]},${Math.min(1, L.mid[3] * 1.5) * intensity})`);
+    fctx.fillStyle = grad;
+    fctx.beginPath();
+    fctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 7) {
+      const n =
+        0.52 +
+        0.26 * Math.sin(x * 0.034 + fireT * L.sp + L.ph) +
+        0.20 * Math.sin(x * 0.011 - fireT * L.sp * 0.43 + L.ph * 2.0) +
+        0.16 * Math.sin(x * 0.085 + fireT * L.sp * 1.7 + L.ph);
+      const tongue = Math.pow(Math.min(1.15, Math.max(0.05, n)), 1.35);
+      fctx.lineTo(x, H - maxH * tongue);
+    }
+    fctx.lineTo(W, H);
+    fctx.closePath();
+    fctx.fill();
+  }
+  // sparks flung upward off the flame front
+  sparkAcc += dt * 160 * intensity;
+  while (sparkAcc >= 1) {
+    sparkAcc -= 1;
+    SPARKS.push({
+      x: Math.random() * W,
+      y: H - Math.random() * H * 0.25,
+      vy: -(H * (0.25 + Math.random() * 0.4)),
+      vx: (Math.random() - 0.5) * 60,
+      life: 0,
+      maxLife: 0.7 + Math.random() * 1.1,
+      size: 1 + Math.random() * 2.4,
+      phase: Math.random() * 10,
+    });
+  }
+  for (let i = SPARKS.length - 1; i >= 0; i--) {
+    const s = SPARKS[i];
+    s.life += dt;
+    if (s.life >= s.maxLife) { SPARKS.splice(i, 1); continue; }
+    const k = s.life / s.maxLife;
+    s.y += s.vy * dt;
+    s.x += (s.vx + Math.sin(fireT * 9 + s.phase) * 26) * dt;
+    const tw = 0.6 + 0.4 * Math.sin(fireT * 31 + s.phase * 9);
+    fctx.globalAlpha = (1 - k) * tw * intensity;
+    fctx.fillStyle = k < 0.35 ? "#ffd98a" : "#ff7b1e";
+    fctx.beginPath();
+    fctx.arc(s.x, s.y, s.size * (1 - k * 0.5), 0, Math.PI * 2);
+    fctx.fill();
+  }
+  fctx.globalCompositeOperation = "source-over";
+  fctx.globalAlpha = 1;
 }
 window.addEventListener("resize", resize);
 resize();
@@ -127,6 +269,9 @@ function draw(t) {
   const A = 0.42 * Math.sin(time * 0.32); // slow turn, like the film's camera
   const cosA = Math.cos(A), sinA = Math.sin(A);
   const fireT = fireStart >= 0 ? t / 1000 - fireStart : -1;
+  drawFire(fireT);
+  const shakeX = fireT >= 0 ? Math.sin(time * 47) * 1.6 + Math.sin(time * 31) * 1.1 : 0;
+  const shakeY = fireT >= 0 ? Math.sin(time * 39) * 1.3 : 0;
 
   const drawList = [];
   for (const p of PTS) {
@@ -146,6 +291,8 @@ function draw(t) {
         if (alpha <= 0.01) continue;
       }
     }
+    // sparse shallow centre, dense rim: unburned interior points thin out
+    if (burning === 0 && p.drawSeed > EDGE_DENSITY[Math.min(5, p.edge)]) continue;
     // pose sway: more sway higher up the flower (rose.py lever)
     const lever = smooth(-2.4, 0.6, y);
     const xr = (x + sway * lever) * cosA + z * sinA;
@@ -159,6 +306,9 @@ function draw(t) {
     const key = Math.max(0, nx * KEY[0] + ny * KEY[1] + nz * KEY[2]);
     const rim = Math.pow(Math.max(0, 1 - facing), 2.5) * 0.55;
     let lit = 0.42 + 0.75 * key + rim; // rose ambient 0.42
+    if (p.edge === 0) lit = Math.max(lit, 1.25); // dense bright outline
+    else if (p.edge === 1) lit = Math.max(lit, 1.0);
+    else if (p.edge >= 3) lit *= 0.62; // pale shallow centre
     // shimmer (glyphs.py): rare bright beats per character
     const beat = Math.pow(Math.max(0, Math.sin(time * (1.5 + 3 * p.seed) + p.seed * 80)), 24);
     const spark = beat * (p.seed > 0.86 ? 0.7 : 0);
@@ -175,6 +325,8 @@ function draw(t) {
       const f = Math.min(1, burning + fireT * 0.22);
       r = 255; g = Math.round(170 - 130 * f); b = Math.round(40 - 35 * f);
       if (fireT - p.ignite > 0.9) { const k = Math.min(1, (fireT - p.ignite - 0.9) / 1.4); r = Math.round(255 - 200 * k); g = Math.round(60 - 45 * k); b = Math.round(10 - 5 * k); }
+      const fl = 0.82 + 0.36 * Math.sin(time * 34 + p.seed * 90); // flame flicker on the glyph itself
+      r = Math.round(r * fl); g = Math.round(g * fl); b = Math.round(b * fl);
       alpha *= Math.max(0.25, 1 - burning * 0.35);
     } else {
       const m = smooth(0.05, 0.75, lit);
@@ -187,8 +339,8 @@ function draw(t) {
       b = Math.round(b + (0.75 * 242 - b) * hi * 0.35);
     }
     drawList.push({
-      sx: W / 2 + xr * unit * persp * breath,
-      sy: H / 2 - y * unit * persp * breath,
+      sx: W / 2 + xr * unit * persp * breath + shakeX,
+      sy: H / 2 - y * unit * persp * breath + shakeY,
       size: unit * 0.105 * persp * (0.92 + 0.18 * smooth(0.2, 1.1, lit)),
       ch, r: Math.min(255, r), g: Math.max(0, g), b: Math.min(255, b),
       alpha: alpha * (0.25 + 0.75 * facing + (burning > 0 ? 0.4 : 0)),
@@ -217,8 +369,8 @@ function burn() {
   setTimeout(() => {
     gate.classList.add("blackout");
     input.disabled = true;
-  }, 3900);
-  setTimeout(() => cancelAnimationFrame(raf), 7000);
+  }, 4600);
+  setTimeout(() => cancelAnimationFrame(raf), 7600);
 }
 
 // ---------- bottom editor: real rose.py lines typed live ----------
