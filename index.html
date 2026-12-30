@@ -5,16 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Digital Rose</title>
 <meta name="description" content="一朵用程式碼長成的玫瑰。">
-<link rel="stylesheet" href="style.css?v=rwd5">
+<link rel="stylesheet" href="style.css?v=rwd6">
 </head>
 <body>
   <main id="gate" aria-label="密碼">
     <div class="heart-wrap">
-      <pre id="heartText" aria-hidden="true"></pre>
+      <canvas id="heartCanvas" aria-hidden="true"></canvas>
       <input id="code" type="password" inputmode="numeric" autocomplete="off"
              maxlength="8" aria-label="密碼">
     </div>
-    <div id="flame" aria-hidden="true"></div>
   </main>
 
   <section id="roseSection" hidden aria-label="玫瑰">
@@ -28,6 +27,6 @@
     </div>
   </section>
 
-  <script src="app.js?v=rwd5"></script>
+  <script src="app.js?v=rwd6"></script>
 </body>
 </html>
