@@ -5,23 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Digital Rose</title>
 <meta name="description" content="一朵用程式碼長成的玫瑰。">
-<style>
-  * { margin: 0; box-sizing: border-box; }
-  html, body { height: 100%; background: #000; overflow: hidden; }
-  body { display: grid; place-items: center; }
-  .stage {
-    position: relative;
-    /* original film is portrait 1080x1920 (9:16): fit any screen, never crop */
-    width: min(100vw, calc(100dvh * 9 / 16));
-    aspect-ratio: 9 / 16;
-    max-height: 100dvh;
-  }
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-</style>
+<link rel="stylesheet" href="style.css?v=rwd5">
 </head>
 <body>
-  <div class="stage">
-    <video src="assets/rose.mp4" autoplay muted loop playsinline></video>
-  </div>
+  <main id="gate" aria-label="密碼">
+    <div class="heart-wrap">
+      <pre id="heartText" aria-hidden="true"></pre>
+      <input id="code" type="password" inputmode="numeric" autocomplete="off"
+             maxlength="8" aria-label="密碼">
+    </div>
+    <div id="flame" aria-hidden="true"></div>
+  </main>
+
+  <section id="roseSection" hidden aria-label="玫瑰">
+    <div class="stage">
+    <video id="roseVideo" src="assets/rose.mp4" poster="assets/poster.jpg"
+           autoplay muted loop playsinline></video>
+    <div class="editor" aria-hidden="true">
+      <div class="editor-bar"><span></span><span></span><span></span><em>rose.py</em></div>
+      <pre id="liveCode"></pre>
+    </div>
+    </div>
+  </section>
+
+  <script src="app.js?v=rwd5"></script>
 </body>
 </html>
